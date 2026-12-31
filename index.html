@@ -2844,7 +2844,12 @@ function reconAuto(){
     'kl123': ['cloudflare-key-fl'],
     'Tony001': ['tony-vc', 'tony-cf']
   };
-  Object.keys(SEED).forEach(sup => { if (names.includes(sup) && !map[sup]) map[sup] = SEED[sup]; });
+  Object.keys(SEED).forEach(sup => {
+    if (!names.includes(sup) && !map[sup]) return;
+    const cur = Array.isArray(map[sup]) ? map[sup].slice() : (map[sup] ? String(map[sup]).split(',') : []);
+    SEED[sup].forEach(p => { if (!cur.includes(p)) cur.push(p); });
+    map[sup] = cur;
+  });
   ta.value = Object.keys(map).sort().map(sup => sup + '=' + (Array.isArray(map[sup]) ? map[sup].join(',') : map[sup])).join('\n');
   const st = $('#recon-status');
   if (st) st.textContent = '已生成初始映射（' + Object.keys(map).length + ' 条，含已核实的渠道族）。请检查并补充未匹配渠道的前缀，再点「保存映射并拉取对账」。';
