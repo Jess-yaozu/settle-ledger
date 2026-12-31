@@ -2693,20 +2693,24 @@ async function onMemberAction(e){
 function supAmtOf(r){ return (r.paidAmount !== null && r.paidAmount !== undefined && r.paidAmount !== '') ? round2(num(r.paidAmount)) : round2(num(r.outputValue) * num(r.supplierPct) / 100); }
 function renderSupplierView(){
   const box = $('#supplier-body'); if (!box) return;
-  const rows = state.rows.slice().sort((a, b) => String(b.settleAt || '').localeCompare(String(a.settleAt || '')));
-  const settledRows = rows.filter(r => r.status === 'settled'), openRows = rows.filter(r => r.status !== 'settled');
+  const all = state.rows.slice().sort((a, b) => String(b.settleAt || '').localeCompare(String(a.settleAt || '')));
+  const settledRows = all.filter(r => r.status === 'settled');
+  const confirmRows = all.filter(r => r.status === 'confirmed');
+  const pendingRows = all.filter(r => r.status === 'pending');
+  const openRows = all.filter(r => r.status !== 'settled');
   const settled = round2(settledRows.reduce((s, r) => s + supAmtOf(r), 0));
-  const pending = round2(openRows.reduce((s, r) => s + supAmtOf(r), 0));
+  const pending = round2(pendingRows.reduce((s, r) => s + supAmtOf(r), 0));
+  const confirmed = round2(confirmRows.reduce((s, r) => s + supAmtOf(r), 0));
   let html = '<section class="kpis" style="grid-template-columns:repeat(3,1fr)">' +
     '<div class="kpi dark"><div class="label"><span class="dot" style="background:#34d399"></span>已付款合计</div><div class="value tnum">' + fmtUSD(settled) + '</div><div class="sub">已结算 ' + settledRows.length + ' 笔</div></div>' +
-    '<div class="kpi"><div class="label"><span class="dot" style="background:#f59e0b"></span>待处理</div><div class="value tnum">' + fmtUSD(pending) + '</div><div class="sub">待确认 / 待付款 ' + openRows.length + ' 笔</div></div>' +
-    '<div class="kpi"><div class="label"><span class="dot" style="background:#2563eb"></span>记录总数</div><div class="value tnum">' + rows.length + '</div><div class="sub">仅显示 ' + esc((cloudUser && cloudUser.supplierName) || '') + ' 的结算单</div></div>' +
+    '<div class="kpi"><div class="label"><span class="dot" style="background:#f59e0b"></span>待结算金额</div><div class="value tnum">' + fmtUSD(round2(pending + confirmed)) + '</div><div class="sub">待确认 ' + pendingRows.length + ' 笔（' + fmtUSD(pending) + '）· 待付款 ' + confirmRows.length + ' 笔（' + fmtUSD(confirmed) + '）</div></div>' +
+    '<div class="kpi"><div class="label"><span class="dot" style="background:#2563eb"></span>记录总数</div><div class="value tnum">' + all.length + '</div><div class="sub">仅显示 ' + esc((cloudUser && cloudUser.supplierName) || '') + ' 的结算单</div></div>' +
     '</section>';
-  if (!rows.length) {
+  if (!all.length) {
     html += '<div class="card card-pad"><p class="hint">还没有结算记录。供应商名称需与管理员设置的「对应供应商」一致（当前：' + esc((cloudUser && cloudUser.supplierName) || '未设置') + '）。</p></div>';
     box.innerHTML = html; return;
   }
-  html += rows.map(r => {
+  const card = r => {
     const pill = r.status === 'pending' ? '<span class="status-pill pending">待确认</span>' : (r.status === 'confirmed' ? '<span class="status-pill confirmed">已确认 · 待付款</span>' : '<span class="status-pill settled">已付款</span>');
     const period = r.periodStart ? (String(r.periodStart).slice(5) + ' ~ ' + String(r.periodEnd || '').slice(5)) : '';
     return '<article class="app-card">' +
@@ -2718,7 +2722,13 @@ function renderSupplierView(){
         (r.note ? '<div class="f-line"><span class="f-k">备注</span><span class="f-f">' + esc(r.note) + '</span></div>' : '') +
         (r.screenshot ? '<div class="f-line"><span class="f-k">付款凭证</span><span class="f-f"><img class="shot-preview" src="' + r.screenshot + '" data-shot="' + r.id + '" alt="付款凭证"></span></div>' : '') +
       '</div></article>';
-  }).join('');
+  };
+  if (openRows.length) {
+    html += '<h3 style="margin:18px 0 10px;font-size:15px">待结算（' + openRows.length + ' 笔 · ' + fmtUSD(round2(pending + confirmed)) + '）</h3>' +
+      '<section class="app-grid">' + openRows.map(card).join('') + '</section>';
+  }
+  html += '<h3 style="margin:18px 0 10px;font-size:15px">已付款（' + settledRows.length + ' 笔 · ' + fmtUSD(settled) + '）</h3>' +
+    '<section class="app-grid">' + settledRows.map(card).join('') + '</section>';
   box.innerHTML = html;
 }
 
