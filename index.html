@@ -414,6 +414,7 @@ textarea.paste:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(11,122,
     <button class="tab" data-tab="config" type="button">价格与分成</button>
     <button class="tab" data-tab="io" type="button">导入与导出</button>
     <button class="tab" data-tab="members" type="button">成员管理</button>
+    <button class="tab" data-tab="recon" type="button">对账</button>
   </nav>
 
   <!-- 明细 -->
@@ -596,6 +597,21 @@ textarea.paste:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(11,122,
         <button class="btn btn-sm btn-primary" id="btn-add-member" type="button">添加成员</button>
       </div>
       <p class="hint" style="margin-top:8px">供应商名称要和「价格与分成」里的供应商名一致（平台同步会自动带出账号名），否则供应商登录后看不到记录。</p>
+    </div>
+  </section>
+
+  <!-- 对账 -->
+  <section id="panel-recon" hidden>
+    <div class="card card-pad">
+      <h3 class="card-title">渠道 → 供应商对账</h3>
+      <p class="card-desc">把平台渠道按名称前缀归到供应商，再和结算台台账对比：平台累计消费 vs 台账已结算产值。每行一条映射，格式：<code>供应商=前缀1,前缀2</code>（前缀不区分大小写，# 开头的行忽略）。改完点「保存映射并拉取对账」会先保存映射再拉数据（7,800+ 渠道，约 2~3 分钟）。</p>
+      <textarea id="recon-map" class="cell-input" rows="10" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px" placeholder="mdp=mdp-cf&#10;tony001=tony-vc,Tony-cf"></textarea>
+      <div class="add-row" style="margin-top:10px;flex-wrap:wrap">
+        <button class="btn btn-sm" id="recon-auto" type="button">按供应商名自动生成</button>
+        <button class="btn btn-sm btn-primary" id="recon-run" type="button">保存映射并拉取对账</button>
+        <span id="recon-status" class="c-muted"></span>
+      </div>
+      <div id="recon-result" style="margin-top:14px"></div>
     </div>
   </section>
 </main>
@@ -2227,11 +2243,12 @@ function updatePeriodHint(){
 function switchTab(name){
   ui.tab = name;
   $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
-  ['ledger', 'apps', 'sync', 'config', 'members', 'io'].forEach(k => { $('#panel-' + k).hidden = (k !== name); });
+  ['ledger', 'apps', 'sync', 'config', 'members', 'recon', 'io'].forEach(k => { $('#panel-' + k).hidden = (k !== name); });
   if (name === 'config') renderConfig();
   if (name === 'apps') renderApps();
   if (name === 'sync') initSyncPanel();
   if (name === 'members') renderMembers();
+  if (name === 'recon') renderReconMap();
 }
 
 function bindEvents(){
@@ -2538,6 +2555,7 @@ let cloudToken = '';
 try { cloudToken = localStorage.getItem(CLOUD_TOKEN_KEY) || ''; } catch (e) { /* ignore */ }
 let cloudUser = null;
 let membersCache = [];
+let reconMap = null;
 
 async function cloudReq(method, path, body){
   const headers = { 'Content-Type': 'application/json' };
@@ -2579,6 +2597,7 @@ function applyBootstrap(data){
     apiCfg.baseUrl = (data.newapi && data.newapi.baseUrl) || '';
     apiCfg.hasToken = !!(data.newapi && data.newapi.hasToken);
     membersCache = data.users || [];
+    reconMap = data.channelMap || null;
     $('#login-view').hidden = true; $('#supplier-view').hidden = true; $('#app-view').hidden = false;
     $('#who').textContent = '管理员 · ' + data.user.username;
     setCloudStatus('已连接云端');
@@ -2622,6 +2641,8 @@ function bindCloudEvents(){
   $('#sup-logout').addEventListener('click', doLogout);
   $('#btn-add-member').addEventListener('click', addMember);
   $('#members-body').addEventListener('click', onMemberAction);
+  $('#recon-auto').addEventListener('click', reconAuto);
+  $('#recon-run').addEventListener('click', reconRun);
   $('#supplier-body').addEventListener('click', e => {
     const img = e.target.closest('img[data-shot]');
     if (!img) return;
@@ -2781,6 +2802,80 @@ function initSyncPanel(){
   if (!$('#sync-start').value) setSyncDates(weekStartOf(todayYmd()), todayYmd());
   else updatePeriodHint();
   if (!$('#api-users-list').innerHTML.trim()) $('#api-users-list').innerHTML = '<div class="hint">点「从平台拉取账号」查看平台上开的账号。</div>';
+}
+
+/* ---- 对账（管理员）：渠道 → 供应商映射 + 平台消费 vs 台账对照 ---- */
+function renderReconMap(){
+  const ta = $('#recon-map'); if (!ta) return;
+  if (reconMap && Object.keys(reconMap).length && !ta.value.trim()) {
+    ta.value = Object.keys(reconMap).sort().map(sup => {
+      const p = reconMap[sup];
+      return sup + '=' + (Array.isArray(p) ? p.join(',') : p);
+    }).join('\n');
+  }
+}
+function parseReconMap(text){
+  const map = {};
+  String(text || '').split('\n').forEach(line => {
+    const t = line.trim(); if (!t || t.startsWith('#')) return;
+    const i = t.indexOf('='); if (i < 1) return;
+    const sup = t.slice(0, i).trim(); if (!sup) return;
+    const prefixes = t.slice(i + 1).split(/[,，、\s]+/).map(x => x.trim()).filter(Boolean);
+    if (prefixes.length) map[sup] = prefixes;
+  });
+  return map;
+}
+function reconAuto(){
+  const ta = $('#recon-map'); if (!ta) return;
+  const map = parseReconMap(ta.value);
+  let names = [];
+  try { names = supplierNames(); } catch (e) { /* ignore */ }
+  if (!names.length && state.rows) names = [...new Set(state.rows.map(r => String(r.supplier || '')).filter(Boolean))];
+  names.forEach(s => { if (!map[s]) map[s] = String(s).toLowerCase(); });
+  ta.value = Object.keys(map).sort().map(sup => sup + '=' + (Array.isArray(map[sup]) ? map[sup].join(',') : map[sup])).join('\n');
+  const st = $('#recon-status');
+  if (st) st.textContent = '已按供应商名生成初始映射（' + Object.keys(map).length + ' 条）。请检查并补充渠道前缀（如 Tony001 对应 tony-vc,Tony-cf），再点「保存映射并拉取对账」。';
+}
+function renderReconResult(r){
+  const box = $('#recon-result'); if (!box) return;
+  const rowsHtml = (r.rows || []).map(row => {
+    const diffCls = row.diff > 0 ? 'sync-err' : (row.diff < 0 ? 'c-muted' : 'sync-ok');
+    return '<tr>' +
+      '<td><strong>' + esc(row.supplier) + '</strong></td>' +
+      '<td class="tnum">' + row.channels + '</td>' +
+      '<td class="tnum">' + fmtUSD(row.platformUsd) + '</td>' +
+      '<td class="tnum">' + fmtUSD(row.settledUsd) + '</td>' +
+      '<td class="tnum">' + fmtUSD(row.openUsd) + '</td>' +
+      '<td class="tnum ' + diffCls + '">' + fmtUSD(row.diff) + '</td>' +
+      '</tr>';
+  }).join('');
+  const tot = (r.rows || []).reduce((a, x) => ({ channels: a.channels + x.channels, platformUsd: a.platformUsd + x.platformUsd, settledUsd: a.settledUsd + x.settledUsd, openUsd: a.openUsd + x.openUsd }), { channels: 0, platformUsd: 0, settledUsd: 0, openUsd: 0 });
+  const unmatchedHtml = (r.unmatched || []).map(u => '<tr><td>' + esc(u.name) + '</td><td class="c-muted">#' + u.id + '</td><td class="tnum">' + fmtUSD(u.usd) + '</td></tr>').join('');
+  box.innerHTML =
+    '<div class="table-wrap" style="max-height:none"><table class="ledger">' +
+    '<thead><tr><th>供应商</th><th>渠道数</th><th>平台累计消费</th><th>台账已结算</th><th>台账未结算</th><th>差额（平台−已结算）</th></tr></thead>' +
+    '<tbody>' + rowsHtml +
+    '<tr><td><strong>合计</strong></td><td class="tnum">' + tot.channels + '</td><td class="tnum">' + fmtUSD(tot.platformUsd) + '</td><td class="tnum">' + fmtUSD(tot.settledUsd) + '</td><td class="tnum">' + fmtUSD(tot.openUsd) + '</td><td class="tnum">' + fmtUSD(round2(tot.platformUsd - tot.settledUsd)) + '</td></tr>' +
+    '</tbody></table></div>' +
+    '<p class="hint" style="margin-top:8px">平台全部 ' + (r.channelCount || 0) + ' 个渠道累计消费 ' + fmtUSD(r.totalPlatform) + '；未匹配到任何供应商的渠道消费合计 ' + fmtUSD(r.unmatchedTotal) + '。台账按「实付优先」口径统计已结算。差额为正 = 平台消费多于台账已结算（还没同步入账、账期未结或归属待确认）；为负 = 台账已结算多于平台渠道累计消费（渠道可能已删除，需人工核对）。</p>' +
+    ((r.unmatched || []).length ? '<h3 class="card-title" style="margin-top:16px">未匹配渠道（有消费，Top ' + r.unmatched.length + '）</h3><div class="table-wrap" style="max-height:none"><table class="ledger"><thead><tr><th>渠道名</th><th>渠道 ID</th><th>累计消费</th></tr></thead><tbody>' + unmatchedHtml + '</tbody></table></div><p class="hint">这些渠道有消费但没匹配到任何供应商前缀。把渠道名前缀加进上面映射里，就能归到对应供应商。</p>' : '');
+}
+async function reconRun(){
+  const st = $('#recon-status'); const ta = $('#recon-map');
+  const map = parseReconMap(ta.value);
+  if (!Object.keys(map).length) { st.textContent = '映射为空：至少填一行「供应商=前缀1,前缀2」'; return; }
+  const btn = $('#recon-run');
+  btn.disabled = true; btn.textContent = '拉取中…';
+  st.textContent = '正在保存映射，并从平台拉取全部渠道（7,800+ 个，约 2~3 分钟），请勿关闭页面…';
+  try {
+    const r = await cloudReq('POST', '/recon', { mapping: map, save: true });
+    reconMap = map;
+    renderReconResult(r);
+    st.innerHTML = '<span class="sync-ok">✓ 对账完成</span>　平台 ' + (r.channelCount || 0) + ' 个渠道 · 累计消费 ' + fmtUSD(r.totalPlatform) + ' · 已匹配 ' + fmtUSD(round2(r.totalPlatform - r.unmatchedTotal)) + ' · 未匹配 ' + fmtUSD(r.unmatchedTotal);
+  } catch (e) {
+    st.innerHTML = '<span class="sync-err">✗ 对账失败：' + esc(e.message || e) + '</span>';
+  }
+  btn.disabled = false; btn.textContent = '保存映射并拉取对账';
 }
 
 
