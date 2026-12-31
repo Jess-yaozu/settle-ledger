@@ -785,7 +785,8 @@ function normalizeState(raw){
       periodStart: (r.periodStart ? String(r.periodStart).slice(0, 10) : (r.settleAt ? weekStartOf(String(r.settleAt).slice(0, 10)) : '')),
       periodEnd: (r.periodEnd ? String(r.periodEnd).slice(0, 10) : (r.settleAt ? weekEndOf(String(r.settleAt).slice(0, 10)) : '')),
       status: (r.status === 'pending' || r.status === 'confirmed' || r.status === 'settled') ? r.status : 'settled',
-      createdAt: typeof r.createdAt === 'string' ? r.createdAt : ''
+      createdAt: typeof r.createdAt === 'string' ? r.createdAt : '',
+      paidAmount: (r.paidAmount === null || r.paidAmount === undefined || r.paidAmount === '') ? null : num(r.paidAmount)
     })) : [];
     return { version: 2, settings: { shares, resourceTypes: resourceTypes.length ? resourceTypes : base.settings.resourceTypes, supplierPrices }, rows };
   }
@@ -859,7 +860,7 @@ function findSupplierPct(supplier, type){
 function calc(row){
   const sh = state.settings.shares;
   const out = num(row.outputValue);
-  const supplierAmt = round2(out * num(row.supplierPct) / 100);
+  const supplierAmt = (row.paidAmount !== null && row.paidAmount !== undefined && row.paidAmount !== '') ? round2(num(row.paidAmount)) : round2(out * num(row.supplierPct) / 100);
   const customerAmt = round2(out * num(row.customerPct) / 100);
   const profit = round2(customerAmt - supplierAmt);
   const pSugus = round2(profit * num(sh.sugus) / 100);
@@ -1008,8 +1009,8 @@ function renderTable(rows){
   }
   body.innerHTML = rows.map(r => {
     const c = calc(r);
-    const shot = r.screenshot
-      ? `<img class="thumb" src="${r.screenshot}" alt="结算截图" data-action="shot" data-id="${r.id}" title="点击查看大图">`
+    const shot = (r.paidAmount != null || r.screenshot)
+      ? `<div>${r.paidAmount != null ? '<span class="tnum">' + fmtUSD(r.paidAmount) + '</span>' : ''}${r.screenshot ? '<img class="thumb" src="' + r.screenshot + '" alt="结算截图" data-action="shot" data-id="' + r.id + '" title="点击查看大图">' : ''}</div>`
       : `<span class="c-muted">—</span>`;
     return `<tr data-id="${r.id}">
       <td>${esc(fmtTime(r.settleAt))}</td>
@@ -2689,7 +2690,7 @@ async function onMemberAction(e){
 }
 
 /* ---- 供应商只读视图 ---- */
-function supAmtOf(r){ return round2(num(r.outputValue) * num(r.supplierPct) / 100); }
+function supAmtOf(r){ return (r.paidAmount !== null && r.paidAmount !== undefined && r.paidAmount !== '') ? round2(num(r.paidAmount)) : round2(num(r.outputValue) * num(r.supplierPct) / 100); }
 function renderSupplierView(){
   const box = $('#supplier-body'); if (!box) return;
   const rows = state.rows.slice().sort((a, b) => String(b.settleAt || '').localeCompare(String(a.settleAt || '')));
@@ -2713,7 +2714,7 @@ function renderSupplierView(){
       '<div class="app-lines">' +
         '<div class="f-line"><span class="f-k">产值</span><span class="f-f">' + fmtUSD(r.outputValue) + '</span></div>' +
         '<div class="f-line"><span class="f-k">供应商价格</span><span class="f-f">' + fmtPct(r.supplierPct) + '</span></div>' +
-        '<div class="f-line hl"><span class="f-k">应结算金额</span><span class="f-f">' + fmtUSD(r.outputValue) + ' × ' + fmtPct(r.supplierPct) + ' = <b>' + fmtUSD(supAmtOf(r)) + '</b></span></div>' +
+        '<div class="f-line hl"><span class="f-k">应结算金额</span><span class="f-f">' + fmtUSD(r.outputValue) + ' × ' + fmtPct(r.supplierPct) + ' = <b>' + fmtUSD(round2(num(r.outputValue) * num(r.supplierPct) / 100)) + '</b>' + (r.paidAmount != null ? ' · 实付 <b>' + fmtUSD(supAmtOf(r)) + '</b>' : '') + '</span></div>' +
         (r.note ? '<div class="f-line"><span class="f-k">备注</span><span class="f-f">' + esc(r.note) + '</span></div>' : '') +
         (r.screenshot ? '<div class="f-line"><span class="f-k">付款凭证</span><span class="f-f"><img class="shot-preview" src="' + r.screenshot + '" data-shot="' + r.id + '" alt="付款凭证"></span></div>' : '') +
       '</div></article>';
