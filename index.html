@@ -2866,12 +2866,18 @@ async function reconRun(){
   if (!Object.keys(map).length) { st.textContent = '映射为空：至少填一行「供应商=前缀1,前缀2」'; return; }
   const btn = $('#recon-run');
   btn.disabled = true; btn.textContent = '拉取中…';
-  st.textContent = '正在保存映射，并从平台拉取全部渠道（7,800+ 个，约 2~3 分钟），请勿关闭页面…';
+  st.textContent = '正在保存映射，并从平台增量拉取全部渠道（约 2~3 分钟），请勿关闭页面…';
   try {
-    const r = await cloudReq('POST', '/recon', { mapping: map, save: true });
+    let res = null;
+    for (let i = 0; i < 15; i++) {
+      const r = await cloudReq('POST', '/recon', i === 0 ? { mapping: map, save: true, reset: true } : {});
+      if (r.done) { res = r; break; }
+      st.textContent = '正在从平台拉取渠道：已取 ' + r.progress.channels + ' 个（第 ' + r.progress.page + ' 页 / 约 79 页）…';
+    }
+    if (!res) throw new Error('拉取轮数过多，请重试');
     reconMap = map;
-    renderReconResult(r);
-    st.innerHTML = '<span class="sync-ok">✓ 对账完成</span>　平台 ' + (r.channelCount || 0) + ' 个渠道 · 累计消费 ' + fmtUSD(r.totalPlatform) + ' · 已匹配 ' + fmtUSD(round2(r.totalPlatform - r.unmatchedTotal)) + ' · 未匹配 ' + fmtUSD(r.unmatchedTotal);
+    renderReconResult(res);
+    st.innerHTML = '<span class="sync-ok">✓ 对账完成</span>　平台 ' + res.channelCount + ' 个渠道 · 累计消费 ' + fmtUSD(res.totalPlatform) + ' · 未匹配 ' + fmtUSD(res.unmatchedTotal) + '（渠道数据时间 ' + esc(fmtTime(res.cacheTime)) + '）';
   } catch (e) {
     st.innerHTML = '<span class="sync-err">✗ 对账失败：' + esc(e.message || e) + '</span>';
   }
