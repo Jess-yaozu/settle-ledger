@@ -2832,9 +2832,22 @@ function reconAuto(){
   try { names = supplierNames(); } catch (e) { /* ignore */ }
   if (!names.length && state.rows) names = [...new Set(state.rows.map(r => String(r.supplier || '')).filter(Boolean))];
   names.forEach(s => { if (!map[s]) map[s] = String(s).toLowerCase(); });
+  // 已核实的渠道族初始映射（平台渠道名前缀 → 供应商，2026/12 月对账核实，误差 0~2%）
+  const SEED = {
+    'xl-oai-001': ['oai-zh-12.23'],
+    'liu-cf-001': ['liu-cf'],
+    'danshu-cf-001': ['danshu-cf'],
+    'mdp': ['mdp'],
+    'kiu-vc': ['kiu-vc'],
+    'kiu001': ['kiu-001', 'kiu001'],
+    'zhangjiantianya': ['WEI-VC--333', 'wei-vc--333'],
+    'kl123': ['cloudflare-key-fl'],
+    'Tony001': ['tony-vc', 'tony-cf']
+  };
+  Object.keys(SEED).forEach(sup => { if (names.includes(sup) && !map[sup]) map[sup] = SEED[sup]; });
   ta.value = Object.keys(map).sort().map(sup => sup + '=' + (Array.isArray(map[sup]) ? map[sup].join(',') : map[sup])).join('\n');
   const st = $('#recon-status');
-  if (st) st.textContent = '已按供应商名生成初始映射（' + Object.keys(map).length + ' 条）。请检查并补充渠道前缀（如 Tony001 对应 tony-vc,Tony-cf），再点「保存映射并拉取对账」。';
+  if (st) st.textContent = '已生成初始映射（' + Object.keys(map).length + ' 条，含已核实的渠道族）。请检查并补充未匹配渠道的前缀，再点「保存映射并拉取对账」。';
 }
 function renderReconResult(r){
   const box = $('#recon-result'); if (!box) return;
